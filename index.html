@@ -1386,6 +1386,46 @@ function buildBackup(setMsg){
     return new Blob([html],{type:"text/html"});
   });
 }
+function importBackup(file,setMsg){
+  return file.text().then(function(txt){
+    var m=txt.match(/<script type="application\/json" id="bt-data">([\s\S]*?)<\/script>/);
+    if(!m)throw new Error("Keine gültige Sicherungsdatei.");
+    var B=JSON.parse(m[1]);
+    if(!B||!B.data)throw new Error("Keine gültige Sicherungsdatei.");
+    var blobs=B.blobs||{},map={},ids=Object.keys(blobs),n=0;
+    function exists(id){return fetch("/_blob/"+id).then(function(r){return r.ok}).catch(function(){return false})}
+    function fix(v){
+      if(typeof v==="string")return map[v]||v;
+      if(Array.isArray(v))return v.map(fix);
+      if(v&&typeof v==="object"){var o={};Object.keys(v).forEach(function(k){o[k]=fix(v[k])});return o}
+      return v;
+    }
+    function oneBlob(id){
+      return exists(id).then(function(ok){
+        if(ok||!assets)return;
+        return fetch(blobs[id]).then(function(r){return r.blob()}).then(function(bl){return assets.upload(bl)}).then(function(r){if(r&&r.id)map[id]=r.id});
+      }).catch(function(){}).then(function(){n++;setMsg("Bilder … "+n+"/"+ids.length)});
+    }
+    var q=ids.slice();
+    function worker(){var id=q.shift();if(!id)return Promise.resolve();return oneBlob(id).then(worker)}
+    return Promise.all([worker(),worker(),worker()]).then(function(){
+      var jobs=[];
+      Object.keys(STORES).forEach(function(c){
+        var docs=B.data[c]||{};
+        Object.keys(docs).forEach(function(id){
+          if(c==="settings"&&id.indexOf("user-")===0)return;
+          var d=fix(docs[id]),ex=STORES[c]().get(id);
+          if(ex&&!d.pwHash&&ex.pwHash){d.pwHash=ex.pwHash;d.pwSalt=ex.pwSalt}
+          if(ex&&ex.admin&&d.admin==null)d.admin=ex.admin;
+          jobs.push([c,id,d]);
+        });
+      });
+      var done=0,total=jobs.length;
+      function next(){var j=jobs.shift();if(!j)return Promise.resolve();return put(j[0],j[1],j[2],true).then(function(){done++;if(done%10===0)setMsg("Daten … "+done+"/"+total)}).then(next)}
+      return Promise.all([next(),next(),next(),next()]).then(function(){return total});
+    });
+  });
+}
 function drawSettings(){
   var host=$("s-addr");host.textContent="";
   var a=settings.get("house")||{};
@@ -1438,7 +1478,20 @@ function drawSettings(){
         return dlCap.save({filename:fn,data:bl}).then(function(){bm.textContent="Sicherung gespeichert."});
       }).catch(function(e){bm.textContent=(e&&e.code==="declined")?"":"Sicherung nicht möglich ("+((e&&e.message)||"Fehler")+")."}).then(function(){bb.disabled=false});
     });
-    host.appendChild(h("section",{class:"editor",style:"margin-top:12px"},[h("h2",{text:"Datensicherung"}),h("div",{class:"sub",text:"Speichert alle Daten und Fotos in einer einzelnen HTML-Datei, die du offline öffnen kannst. Passwörter sind nicht enthalten."}),h("div",{class:"actions"},[bb,h("span",{class:"sp"}),bm])]));
+    var im=h("span",{class:"msg"}),ifile=h("input",{type:"file",accept:".html,text/html",style:"display:none"});
+    var ib=h("button",{type:"button",text:"⬆ Sicherung importieren"});
+    ib.addEventListener("click",function(){ifile.click()});
+    var go=h("button",{type:"button",class:"danger",text:"Jetzt einspielen",style:"display:none"}),pend=null;
+    ifile.addEventListener("change",function(){
+      var f=ifile.files[0];ifile.value="";if(!f)return;
+      pend=f;go.style.display="";im.textContent="Gewählt: "+f.name+". Vorhandene Einträge mit gleicher Kennung werden überschrieben, alles andere bleibt bestehen.";
+    });
+    go.addEventListener("click",function(){
+      if(!pend)return;var f=pend;pend=null;go.style.display="none";
+      ib.disabled=true;im.textContent="Lese Datei …";
+      importBackup(f,function(t){im.textContent=t}).then(function(n){im.textContent="Fertig: "+n+" Datensätze eingespielt."}).catch(function(e){im.textContent="Import nicht möglich ("+((e&&e.message)||"Fehler")+")."}).then(function(){ib.disabled=false});
+    });
+    host.appendChild(h("section",{class:"editor",style:"margin-top:12px"},[h("h2",{text:"Datensicherung"}),h("div",{class:"sub",text:"Speichert alle Daten und Fotos in einer einzelnen HTML-Datei, die du offline öffnen kannst. Passwörter sind nicht enthalten. Mit dem Import spielst du eine solche Datei wieder ein."}),h("div",{class:"actions"},[bb,ib,ifile,h("span",{class:"sp"}),bm]),h("div",{class:"actions"},[go,im])]));
   }
 }
 var sub="addr",lastTab="diary";
