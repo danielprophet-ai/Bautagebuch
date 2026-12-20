@@ -634,7 +634,7 @@ function renderLogin(){
   var tok=storedToken(),ix=tok.lastIndexOf("|");
   if(ix>0){
     var tid=tok.slice(0,ix),thx=tok.slice(ix+1);
-    if(tid.indexOf("p:")===0){var tp=people.get(tid.slice(2));if(tp&&tp.pwHash===thx){currentPid=tid.slice(2);currentUser="";unlockNow();return}}
+    if(tid.indexOf("p:")===0){var tp=people.get(tid.slice(2));if(tp&&tp.pwHash===thx&&!tp.locked){currentPid=tid.slice(2);currentUser="";unlockNow();return}}
     else if(tid.indexOf("user-")===0){var tu=settings.get(tid);if(tu&&tu.hash===thx){currentUser=tid;currentPid="";unlockNow();return}}
   }
   var legacy=!!a.pwHash&&!us.length&&!pa.length;
@@ -681,7 +681,7 @@ function renderLogin(){
     return;
   }
   var un=h("select",{"aria-label":"Benutzername"});
-  var opts=pa.map(function(id){return {v:"p:"+id,t:String(people.get(id).name||"?")}}).concat(us.map(function(x){return {v:"u:"+x.id,t:x.u.username}}));
+  var opts=pa.filter(function(id){return !people.get(id).locked}).map(function(id){return {v:"p:"+id,t:String(people.get(id).name||"?")}}).concat(us.map(function(x){return {v:"u:"+x.id,t:x.u.username}}));
   opts.sort(function(x,y){return x.t.localeCompare(y.t,"de")});
   opts.forEach(function(o){un.appendChild(h("option",{value:o.v,text:o.t}))});
   var lastU="";try{lastU=localStorage.getItem("bt-lastuser")||""}catch(e){}
@@ -699,7 +699,7 @@ function renderLogin(){
     function bad(){fails++;btn2.disabled=false;pw.value="";msg.textContent="Name oder Passwort falsch.";if(fails>=5){lockUntil=Date.now()+10000;fails=0}}
     function fail(err){btn2.disabled=false;msg.textContent="Fehler: "+((err&&err.message)||"Anmeldung nicht möglich")}
     var pid=sv.indexOf("p:")===0?sv.slice(2):"",u=sv.indexOf("u:")===0?userList().filter(function(x){return x.id===sv.slice(2)})[0]:null,cur=settings.get("house")||{};
-    if(pid){var p=people.get(pid);hashPw(p.pwSalt||"",v).then(function(hx){if(hx===p.pwHash)done("p:"+pid,hx,pid,"");else bad()}).catch(fail)}
+    if(pid){var p=people.get(pid);hashPw(p.pwSalt||"",v).then(function(hx){if(hx!==p.pwHash)bad();else if(p.locked){btn2.disabled=false;pw.value="";msg.textContent="Dein Zugang ist vorübergehend gesperrt."}else done("p:"+pid,hx,pid,"")}).catch(fail)}
     else if(u){hashPw(u.u.salt,v).then(function(hx){if(hx===u.u.hash)done(u.id,hx,"",u.id);else bad()}).catch(fail)}
     else if(legacy&&cur.pwHash){
       hashPw(cur.pwSalt||"",v).then(function(hx){
@@ -729,13 +729,28 @@ function drawAccess(){
   var ids=Array.from(people.keys()).sort(function(x,y){return String(people.get(x).name||"").localeCompare(String(people.get(y).name||""),"de")});
   if(!ids.length)box.appendChild(h("div",{class:"sub",text:"Noch keine Personen angelegt."}));
   ids.forEach(function(pid){
-    var p=people.get(pid),isMe=pid===currentPid,st=p.admin?"Verwalter":(p.pwHash?"Zugang aktiv":"Kein Zugang");
+    var p=people.get(pid),isMe=pid===currentPid,st=p.admin?"Verwalter":(p.locked?"Gesperrt":(p.pwHash?"Zugang aktiv":"Kein Zugang"));
     var row=h("div",{style:"border-bottom:1px solid var(--line);padding:10px 0;display:grid;gap:8px"});
     row.appendChild(h("div",{style:"display:flex;align-items:center;gap:10px"},[h("span",{style:"flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600",text:(p.name||"?")+(isMe?" (du)":"")}),h("span",{class:"chip",text:st})]));
     var acts=h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"});
     if(!p.admin&&p.pwHash)acts.appendChild(h("button",{type:"button",text:accOpen[pid]==="perm"?"Rechte ausblenden":"Rechte",onclick:function(){accOpen[pid]=accOpen[pid]==="perm"?"":"perm";drawAccess()}}));
     acts.appendChild(h("button",{type:"button",text:accOpen[pid]==="pw"?"Abbrechen":(p.pwHash?"Passwort ändern":"Zugang einrichten"),onclick:function(){accOpen[pid]=accOpen[pid]==="pw"?"":"pw";drawAccess()}}));
-    if(p.pwHash&&!isMe){var lk=h("button",{type:"button",class:"danger",text:"Zugang sperren"});armLock(lk,pid);acts.appendChild(lk)}
+    var pAdm=!!p.admin||ADMIN_NAMES.indexOf(String(p.name||"").trim().toLowerCase().split(/\s+/)[0])>=0;
+    if(p.pwHash&&!isMe&&!pAdm){acts.appendChild(h("button",{type:"button",text:p.locked?"Entsperren":"Vorübergehend sperren",onclick:function(){var np=Object.assign({},people.get(pid));if(np.locked)delete np.locked;else np.locked=true;put("people",pid,np,true)}}))}
+    if(p.pwHash&&!isMe){var lk=h("button",{type:"button",class:"danger",text:"Passwort löschen"});armLock(lk,pid);acts.appendChild(lk)}
+    if(!isMe){
+      var rs=h("button",{type:"button",class:"danger",text:"Zurücksetzen"});
+      rs.addEventListener("click",function(){
+        if(!rs.dataset.arm){rs.dataset.arm="1";rs.textContent="Zugang, Spielstand, Likes und Kommentare löschen?";setTimeout(function(){delete rs.dataset.arm;if(!rs.disabled)rs.textContent="Zurücksetzen"},5000);return}
+        rs.disabled=true;rs.textContent="Setze zurück …";
+        var jobs=[],cids={};
+        comments.forEach(function(v,k){if(v&&v.pid===pid){cids[k]=1;jobs.push(del("comments",k))}});
+        likes.forEach(function(v,k){if(v&&(v.pid===pid||cids[v.comment]))jobs.push(del("likes",k))});
+        var np=Object.assign({},people.get(pid));["pwSalt","pwHash","perms","admin","games","hs","locked"].forEach(function(f){delete np[f]});
+        Promise.all(jobs).then(function(){return put("people",pid,np,true)}).then(function(){accOpen[pid]="";drawAccess()}).catch(function(){rs.disabled=false;rs.textContent="Zurücksetzen"});
+      });
+      acts.appendChild(rs);
+    }
     row.appendChild(acts);
     if(accOpen[pid]==="perm"&&!p.admin){
       var pm=p.perms||{},grid=h("div",{class:"grid"});
@@ -770,7 +785,7 @@ function drawAccess(){
   function armLock(btn,pid){
     btn.addEventListener("click",function(){
       if(btn.dataset.arm){btn.disabled=true;var p=Object.assign({},people.get(pid));delete p.pwSalt;delete p.pwHash;put("people",pid,p,true).then(function(){drawAccess()}).catch(function(){btn.disabled=false})}
-      else{btn.dataset.arm="1";btn.textContent="Wirklich sperren?";setTimeout(function(){delete btn.dataset.arm;if(!btn.disabled)btn.textContent="Zugang sperren"},4000)}
+      else{btn.dataset.arm="1";btn.textContent="Wirklich löschen?";setTimeout(function(){delete btn.dataset.arm;if(!btn.disabled)btn.textContent="Passwort löschen"},4000)}
     });
   }
   var us=userList();
@@ -804,7 +819,7 @@ function openAccount(){
     var pst=personStats(),r0=pst[currentPid],na=r0.att.length;
     function tl(big,small){return h("div",{style:"background:var(--soft);border-radius:10px;padding:10px 12px"},[h("div",{style:"font-size:1.25rem;font-weight:700;color:var(--acc)",text:big}),h("div",{class:"sub",style:"font-size:.8rem",text:small})])}
     var nl=0,nc=0;likes.forEach(function(v){if(v&&v.pid===currentPid)nl++});comments.forEach(function(v){if(v&&v.pid===currentPid)nc++});
-    var hsv=+((people.get(currentPid)||{}).hs)||0;try{hsv=Math.max(hsv,+localStorage.getItem("bt-hs-"+currentPid)||0)}catch(e){}
+    var hsv=+((people.get(currentPid)||{}).hs)||0;
     body.appendChild(h("div",{style:"font-size:.75rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)",text:"Meine Statistik"}));
     body.appendChild(h("div",{style:"display:grid;grid-template-columns:1fr 1fr;gap:8px"},[
       tl(String(na),"Tage anwesend"),tl(na?fmtShort(r0.att[na-1]):"–","zuletzt anwesend"),
@@ -855,6 +870,7 @@ function lockView(id,area){
   root.querySelectorAll('input[type=checkbox][aria-label^="Erledigt"],input[type=checkbox][aria-label^="Gekauft"]').forEach(function(e){e.disabled=true;e.setAttribute("data-wl","1")});
 }
 function applyAccess(){
+  if(unlocked&&currentPid){var cp=people.get(currentPid);if(cp&&cp.locked&&!isAdmin()){forgetToken();unlocked=false;loginMode="";currentUser="";currentPid="";setTab("diary");renderLogin();return}}
   var on=authOn();
   AREAS.forEach(function(a){var b=$("t-"+a);if(b)b.style.display=can(a,"r")?"":"none"});
   $("gear").style.display=isAdmin()?"":"none";
@@ -885,7 +901,7 @@ function openGame(){
   ov.addEventListener("click",function(e){if(e.target===ov)close()});
   document.body.appendChild(ov);
 
-  function bestOf(pid){var hs=+((people.get(pid)||{}).hs)||0;try{hs=Math.max(hs,+localStorage.getItem("bt-hs-"+pid)||0)}catch(e){}return hs}
+  function bestOf(pid){return +((people.get(pid)||{}).hs)||0}
   function pick(){
     stop();body.textContent="";
     if(authOn()&&currentPid&&people.get(currentPid)){
@@ -1356,7 +1372,7 @@ function renderAddr(){
   var txt=[a.street,[a.zip,a.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   $("addr").textContent=txt||"Adresse über ⚙ hinzufügen";
 }
-var VIEWER="(function(){\nvar D=JSON.parse(document.getElementById(\"bt-data\").textContent);\nvar B=D.blobs||{},root=document.getElementById(\"app\");\nfunction el(t,a,k){var e=document.createElement(t);Object.keys(a||{}).forEach(function(x){if(x===\"text\")e.textContent=a[x];else e.setAttribute(x,a[x])});(k||[]).forEach(function(c){if(c)e.appendChild(c)});return e}\nvar HEX=/^[0-9a-f]{32}$/;\nfunction nm(c,id){var d=(D.data[c]||{})[id];return d?(d.name||d.title||d.username||id):id}\nfunction val(v){\n  if(Array.isArray(v))return v.map(val).join(\", \");\n  if(v&&typeof v===\"object\")return Object.keys(v).map(function(k){return k+\": \"+val(v[k])}).join(\"; \");\n  return String(v);\n}\nfunction rec(c,id,d){\n  var box=el(\"div\",{class:\"r\"});\n  var imgs=[];\n  Object.keys(d).sort().forEach(function(k){\n    var v=d[k];if(v===\"\"||v==null)return;\n    if(k===\"photos\"&&Array.isArray(v)){v.forEach(function(p){if(p&&B[p.id])imgs.push([B[p.id],p.caption||\"\"])});return}\n    if(typeof v===\"string\"&&HEX.test(v)){if(B[v])imgs.push([B[v],k]);return}\n    var t=val(v);\n    if(k===\"people\"||k===\"tradeIds\"||k===\"tasks\")t=(Array.isArray(v)?v:[v]).map(function(x){return nm(k===\"people\"?\"people\":k===\"tradeIds\"?\"trades\":\"todos\",x)}).join(\", \");\n    box.appendChild(el(\"div\",{},[el(\"b\",{text:k+\": \"}),el(\"span\",{text:t})]));\n  });\n  if(imgs.length){var g=el(\"div\",{class:\"g\"});imgs.forEach(function(x){g.appendChild(el(\"img\",{src:x[0],alt:x[1],title:x[1]}))});box.appendChild(g)}\n  return box;\n}\nvar NAMES={entries:\"Tagebuch\",todos:\"Aufgaben\",trades:\"Gewerke\",people:\"Personen\",companies:\"Firmen\",suppliers:\"L\u00e4den & Lieferanten\",expenses:\"Ausgaben\",shopping:\"Einkaufsliste\",announcements:\"Ank\u00fcndigungen\",comments:\"Kommentare\",likes:\"Likes\",settings:\"Einstellungen\"};\nObject.keys(NAMES).forEach(function(c){\n  var m=D.data[c]||{},ids=Object.keys(m);if(!ids.length)return;\n  if(c===\"entries\")ids.sort().reverse();\n  var d=el(\"details\",c===\"entries\"?{open:\"open\"}:{});\n  d.appendChild(el(\"summary\",{text:NAMES[c]+\" (\"+ids.length+\")\"}));\n  ids.forEach(function(id){var r=rec(c,id,m[id]);if(c===\"entries\")r.insertBefore(el(\"h3\",{text:id}),r.firstChild);d.appendChild(r)});\n  root.appendChild(d);\n});\n})();";
+var VIEWER="(function(){\nvar D=JSON.parse(document.getElementById(\"bt-data\").textContent);\nvar B=D.blobs||{},root=document.getElementById(\"app\");\nfunction el(t,a,k){var e=document.createElement(t);Object.keys(a||{}).forEach(function(x){if(x===\"text\")e.textContent=a[x];else e.setAttribute(x,a[x])});(k||[]).forEach(function(c){if(c)e.appendChild(c)});return e}\nvar HEX=/^[0-9a-f]{32}$/;\nfunction nm(c,id){var d=(D.data[c]||{})[id];return d?(d.name||d.title||d.username||id):id}\nfunction val(v){\n  if(Array.isArray(v))return v.map(val).join(\", \");\n  if(v&&typeof v===\"object\")return Object.keys(v).map(function(k){return k+\": \"+val(v[k])}).join(\"; \");\n  return String(v);\n}\nfunction rec(c,id,d){\n  var box=el(\"div\",{class:\"r\"});\n  var imgs=[];\n  Object.keys(d).sort().forEach(function(k){\n    var v=d[k];if(v===\"\"||v==null||/^(pwHash|pwSalt|hash|salt)$/.test(k))return;\n    if(k===\"photos\"&&Array.isArray(v)){v.forEach(function(p){if(p&&B[p.id])imgs.push([B[p.id],p.caption||\"\"])});return}\n    if(typeof v===\"string\"&&HEX.test(v)){if(B[v])imgs.push([B[v],k]);return}\n    var t=val(v);\n    if(k===\"people\"||k===\"tradeIds\"||k===\"tasks\")t=(Array.isArray(v)?v:[v]).map(function(x){return nm(k===\"people\"?\"people\":k===\"tradeIds\"?\"trades\":\"todos\",x)}).join(\", \");\n    box.appendChild(el(\"div\",{},[el(\"b\",{text:k+\": \"}),el(\"span\",{text:t})]));\n  });\n  if(imgs.length){var g=el(\"div\",{class:\"g\"});imgs.forEach(function(x){g.appendChild(el(\"img\",{src:x[0],alt:x[1],title:x[1]}))});box.appendChild(g)}\n  return box;\n}\nvar NAMES={entries:\"Tagebuch\",todos:\"Aufgaben\",trades:\"Gewerke\",people:\"Personen\",companies:\"Firmen\",suppliers:\"L\u00e4den & Lieferanten\",expenses:\"Ausgaben\",shopping:\"Einkaufsliste\",announcements:\"Ank\u00fcndigungen\",comments:\"Kommentare\",likes:\"Likes\",settings:\"Einstellungen\"};\nObject.keys(NAMES).forEach(function(c){\n  var m=D.data[c]||{},ids=Object.keys(m);if(!ids.length)return;\n  if(c===\"entries\")ids.sort().reverse();\n  var d=el(\"details\",c===\"entries\"?{open:\"open\"}:{});\n  d.appendChild(el(\"summary\",{text:NAMES[c]+\" (\"+ids.length+\")\"}));\n  ids.forEach(function(id){var r=rec(c,id,m[id]);if(c===\"entries\")r.insertBefore(el(\"h3\",{text:id}),r.firstChild);d.appendChild(r)});\n  root.appendChild(d);\n});\n})();";
 function buildBackup(setMsg){
   var cols={entries:entries,people:people,todos:todos,trades:trades,settings:settings,companies:companies,expenses:expenses,suppliers:suppliers,shopping:shopping,likes:likes,comments:comments,announcements:announcements};
   var data={},ids={},HEXR=/^[0-9a-f]{32}$/;
@@ -1364,8 +1380,7 @@ function buildBackup(setMsg){
   Object.keys(cols).forEach(function(c){
     var o={};
     cols[c].forEach(function(v,id){
-      if(c==="settings"&&id.indexOf("user-")===0)return;
-      var d=Object.assign({},v);delete d.pwHash;delete d.pwSalt;delete d.hash;delete d.salt;
+      var d=Object.assign({},v);
       o[id]=d;scan(d);
     });
     data[c]=o;
@@ -1382,7 +1397,7 @@ function buildBackup(setMsg){
   for(var i=0;i<4;i++)workers.push(worker());
   return Promise.all(workers).then(function(){
     var payload=JSON.stringify({created:new Date().toISOString(),data:data,blobs:blobs}).replace(/</g,"\\u003c");
-    var html='<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bautagebuch Sicherung</title><style>body{font:16px/1.45 system-ui,sans-serif;max-width:900px;margin:0 auto;padding:16px;color:#1c2430}details{border:1px solid #d5dbe3;border-radius:10px;margin:12px 0;padding:8px 12px}summary{cursor:pointer;font-weight:700}.r{border-top:1px solid #e5e9ef;padding:10px 0;overflow-wrap:anywhere}.r h3{margin:0 0 4px}.g{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.g img{width:120px;height:90px;object-fit:cover;border-radius:6px}</style></head><body><h1>Bautagebuch – Sicherung</h1><p>Erstellt am '+new Date().toLocaleString("de-DE")+'. Diese Datei enthält alle Daten und Fotos. Passwörter sind nicht enthalten.</p><div id="app"></div><script type="application/json" id="bt-data">'+payload+'<\/script><script>'+VIEWER+'<\/script></body></html>';
+    var html='<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bautagebuch Sicherung</title><style>body{font:16px/1.45 system-ui,sans-serif;max-width:900px;margin:0 auto;padding:16px;color:#1c2430}details{border:1px solid #d5dbe3;border-radius:10px;margin:12px 0;padding:8px 12px}summary{cursor:pointer;font-weight:700}.r{border-top:1px solid #e5e9ef;padding:10px 0;overflow-wrap:anywhere}.r h3{margin:0 0 4px}.g{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.g img{width:120px;height:90px;object-fit:cover;border-radius:6px}</style></head><body><h1>Bautagebuch – Sicherung</h1><p>Erstellt am '+new Date().toLocaleString("de-DE")+'. Diese Datei enthält alle Daten, Fotos, Zugänge und Rechte sowie die verschlüsselten Passwörter (Hashes). Bitte vertraulich aufbewahren.</p><div id="app"></div><script type="application/json" id="bt-data">'+payload+'<\/script><script>'+VIEWER+'<\/script></body></html>';
     return new Blob([html],{type:"text/html"});
   });
 }
@@ -1392,7 +1407,7 @@ function importBackup(file,setMsg){
     if(!m)throw new Error("Keine gültige Sicherungsdatei.");
     var B=JSON.parse(m[1]);
     if(!B||!B.data)throw new Error("Keine gültige Sicherungsdatei.");
-    var blobs=B.blobs||{},map={},ids=Object.keys(blobs),n=0;
+    var blobs=B.blobs||{},map={},ids=Object.keys(blobs),n=0,failed=0;
     function exists(id){return fetch("/_blob/"+id).then(function(r){return r.ok}).catch(function(){return false})}
     function fix(v){
       if(typeof v==="string")return map[v]||v;
@@ -1403,8 +1418,12 @@ function importBackup(file,setMsg){
     function oneBlob(id){
       return exists(id).then(function(ok){
         if(ok||!assets)return;
-        return fetch(blobs[id]).then(function(r){return r.blob()}).then(function(bl){return assets.upload(bl)}).then(function(r){if(r&&r.id)map[id]=r.id});
-      }).catch(function(){}).then(function(){n++;setMsg("Bilder … "+n+"/"+ids.length)});
+        return Promise.resolve().then(function(){
+          var du=String(blobs[id]),c=du.indexOf(","),ty=(du.slice(5,c).split(";")[0])||"image/jpeg",bin=atob(du.slice(c+1)),arr=new Uint8Array(bin.length);
+          for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
+          return assets.upload(new Blob([arr],{type:ty}));
+        }).then(function(r){if(r&&r.id)map[id]=r.id;else failed++});
+      }).catch(function(){failed++}).then(function(){n++;setMsg("Bilder … "+n+"/"+ids.length)});
     }
     var q=ids.slice();
     function worker(){var id=q.shift();if(!id)return Promise.resolve();return oneBlob(id).then(worker)}
@@ -1413,7 +1432,6 @@ function importBackup(file,setMsg){
       Object.keys(STORES).forEach(function(c){
         var docs=B.data[c]||{};
         Object.keys(docs).forEach(function(id){
-          if(c==="settings"&&id.indexOf("user-")===0)return;
           var d=fix(docs[id]),ex=STORES[c]().get(id);
           if(ex&&!d.pwHash&&ex.pwHash){d.pwHash=ex.pwHash;d.pwSalt=ex.pwSalt}
           if(ex&&ex.admin&&d.admin==null)d.admin=ex.admin;
@@ -1422,7 +1440,7 @@ function importBackup(file,setMsg){
       });
       var done=0,total=jobs.length;
       function next(){var j=jobs.shift();if(!j)return Promise.resolve();return put(j[0],j[1],j[2],true).then(function(){done++;if(done%10===0)setMsg("Daten … "+done+"/"+total)}).then(next)}
-      return Promise.all([next(),next(),next(),next()]).then(function(){return total});
+      return Promise.all([next(),next(),next(),next()]).then(function(){return total+(failed?" (davon "+failed+" Bilder nicht übertragbar)":"")});
     });
   });
 }
@@ -1489,9 +1507,9 @@ function drawSettings(){
     go.addEventListener("click",function(){
       if(!pend)return;var f=pend;pend=null;go.style.display="none";
       ib.disabled=true;im.textContent="Lese Datei …";
-      importBackup(f,function(t){im.textContent=t}).then(function(n){im.textContent="Fertig: "+n+" Datensätze eingespielt."}).catch(function(e){im.textContent="Import nicht möglich ("+((e&&e.message)||"Fehler")+")."}).then(function(){ib.disabled=false});
+      importBackup(f,function(t){im.textContent=t}).then(function(n){im.textContent="Fertig: "+n+(/^\d+$/.test(String(n))?" Datensätze":"")+" eingespielt."}).catch(function(e){im.textContent="Import nicht möglich ("+((e&&e.message)||"Fehler")+")."}).then(function(){ib.disabled=false});
     });
-    host.appendChild(h("section",{class:"editor",style:"margin-top:12px"},[h("h2",{text:"Datensicherung"}),h("div",{class:"sub",text:"Speichert alle Daten und Fotos in einer einzelnen HTML-Datei, die du offline öffnen kannst. Passwörter sind nicht enthalten. Mit dem Import spielst du eine solche Datei wieder ein."}),h("div",{class:"actions"},[bb,ib,ifile,h("span",{class:"sp"}),bm]),h("div",{class:"actions"},[go,im])]));
+    host.appendChild(h("section",{class:"editor",style:"margin-top:12px"},[h("h2",{text:"Datensicherung"}),h("div",{class:"sub",text:"Speichert alle Daten und Fotos in einer einzelnen HTML-Datei, die du offline öffnen kannst. Zugänge, Rechte und verschlüsselte Passwörter sind enthalten, bewahre die Datei daher vertraulich auf. Mit dem Import spielst du sie wieder ein."}),h("div",{class:"actions"},[bb,ib,ifile,h("span",{class:"sp"}),bm]),h("div",{class:"actions"},[go,im])]));
   }
 }
 var sub="addr",lastTab="diary";
