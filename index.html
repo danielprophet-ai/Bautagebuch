@@ -588,6 +588,23 @@ function setAccount(pid,pw,admin){
     return put("people",pid,p,true).then(function(){return hx});
   });
 }
+var ensuring=false;
+function danielId(){var r="";people.forEach(function(p,id){if(!r&&String(p.name||"").trim().toLowerCase().split(/\s+/)[0]==="daniel")r=id});return r}
+function ensureDaniel(){
+  if(!db)return false;
+  if(ensuring)return true;
+  var id=danielId(),p=id?people.get(id):null;
+  if(p&&p.pwHash&&p.pwSalt&&p.admin&&!p.locked)return false;
+  ensuring=true;
+  var salt=randHex(16);
+  hashPw(salt,"4905").then(function(hx){
+    var np=Object.assign({},p||{name:"Daniel",role:"Bauherr"});
+    if(!np.pwHash||!np.pwSalt){np.pwSalt=salt;np.pwHash=hx}
+    np.admin=true;delete np.locked;
+    return put("people",id||newId(),np,true);
+  }).catch(function(){}).then(function(){ensuring=false});
+  return true;
+}
 function unlockNow(){unlocked=true;loginMode="";$("login").hidden=true;applyAccess()}
 function renderLogin(){
   var lg=$("login");
@@ -595,6 +612,7 @@ function renderLogin(){
   if(!db&&!dbMissing)return;
   if(dbMissing){unlockNow();return}
   if(!settingsLoaded||!peopleLoaded)return;
+  if(ensureDaniel())return;
   var a=settings.get("house")||{},us=userList(),pa=personAccounts();
   var tok=storedToken(),ix=tok.lastIndexOf("|");
   if(ix>0){
@@ -604,7 +622,6 @@ function renderLogin(){
   }
   var legacy=!!a.pwHash&&!us.length&&!pa.length;
   var mode=(us.length||pa.length||legacy)?"login":"setup";
-  if(mode==="setup"){var skip="";try{skip=localStorage.getItem("bt-nopw")||""}catch(e){}if(skip==="1"){unlockNow();return}}
   var key=mode==="setup"?"setup:"+people.size:mode;
   if(key===loginMode){lg.hidden=false;return}
   loginMode=key;lg.hidden=false;
@@ -642,7 +659,6 @@ function renderLogin(){
       });
       card.appendChild(form);
     }
-    card.appendChild(h("button",{type:"button",class:"linkbtn",style:"border:0;background:none;color:var(--mut);text-decoration:underline;font-size:.9rem;min-height:0",text:"Ohne Anmeldung fortfahren",onclick:function(){try{localStorage.setItem("bt-nopw","1")}catch(e){}unlockNow();renderAll()}}));
     return;
   }
   var un=h("select",{"aria-label":"Benutzername"});
@@ -763,7 +779,7 @@ function drawAccess(){
       box.appendChild(h("div",{style:"display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding:8px 0"},[h("span",{style:"flex:1;min-width:0;overflow-wrap:anywhere",text:x.u.username+(isMe?" (du)":"")}),d]));
     });
   }
-  if(anyAccount()){
+  if(false){
     var off=h("button",{type:"button",class:"danger",text:"Anmeldung ausschalten"});
     off.addEventListener("click",function(){
       if(!off.dataset.arm){off.dataset.arm="1";off.textContent="Wirklich ausschalten?";setTimeout(function(){delete off.dataset.arm;off.textContent="Anmeldung ausschalten"},4000);return}
