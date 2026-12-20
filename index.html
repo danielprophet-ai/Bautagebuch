@@ -326,10 +326,47 @@ function fmtShort(id){var p=id.split("-").map(Number);return new Date(p[0],p[1]-
 function say(text,ok){var n=$("notice");n.textContent="";if(text){var d=h("div",{class:"notice",text:text});n.appendChild(d)}}
 function photoUrl(p){return p.url||("/_blob/"+p.id)}
 
+function createLocalDb(){
+  var key="bautagebuch-local-db-v1",listeners={},that={};
+  function read(){
+    try{return JSON.parse(localStorage.getItem(key)||"{}")}catch(e){return{}}
+  }
+  function write(data){localStorage.setItem(key,JSON.stringify(data))}
+  function notify(collection){
+    var data=read()[collection]||{},docs=Object.keys(data).map(function(id){return{id:id,data:function(){return Object.assign({},data[id])}}});
+    (listeners[collection]||[]).forEach(function(cb){cb({docs:docs})});
+  }
+  that.collection=function(collection){
+    return{onSnapshot:function(cb,err){
+      (listeners[collection]||(listeners[collection]=[])).push(cb);
+      notify(collection);
+    }};
+  };
+  that.doc=function(path){
+    var parts=path.split("/"),collection=parts.shift(),id=parts.join("/");
+    return{
+      set:function(data){
+        var all=read(),store=all[collection]||(all[collection]={});
+        store[id]=Object.assign({},data);write(all);notify(collection);return Promise.resolve();
+      },
+      delete:function(){
+        var all=read(),store=all[collection]||{};
+        delete store[id];write(all);notify(collection);return Promise.resolve();
+      }
+    };
+  };
+  window.addEventListener("storage",function(event){if(event.key===key){Object.keys(listeners).forEach(notify)}});
+  return that;
+}
+
 /* ---------- Storage ---------- */
 function ready(){
   var t=setTimeout(function(){if(!db)say("Speicher nicht erreichbar: Einträge gelten nur, solange diese Seite offen ist.")},10000);
-  Promise.all([claude.use("db").catch(function(){return null}),claude.use("assets").catch(function(){return null})]).then(function(r){
+  var storageAvailable=typeof window.claude==="object"&&typeof window.claude.use==="function";
+  var storagePromise=storageAvailable
+    ?Promise.all([window.claude.use("db").catch(function(){return null}),window.claude.use("assets").catch(function(){return null})])
+    :Promise.resolve([createLocalDb(),null]);
+  storagePromise.then(function(r){
     clearTimeout(t);db=r[0];assets=r[1];
     if(!db){dbMissing=true;say("Dauerhaftes Speichern ist hier nicht verfügbar (nicht angemeldet?). Einträge bleiben nur, solange die Seite offen ist.");renderLogin();render();return}
     if(!assets)say("Foto-Upload ist nur für Bearbeiter dieses Artefakts möglich. Du kannst Einträge lesen, aber keine Fotos hinzufügen.");
