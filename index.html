@@ -324,49 +324,13 @@ function today(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()
 function fmt(id){var p=id.split("-").map(Number);return new Date(p[0],p[1]-1,p[2]).toLocaleDateString("de-DE",{weekday:"long",day:"2-digit",month:"long",year:"numeric"})}
 function fmtShort(id){var p=id.split("-").map(Number);return new Date(p[0],p[1]-1,p[2]).toLocaleDateString("de-DE")}
 function say(text,ok){var n=$("notice");n.textContent="";if(text){var d=h("div",{class:"notice",text:text});n.appendChild(d)}}
-function photoUrl(p){return p.url||("/_blob/"+p.id)}
-
-function createLocalDb(){
-  var key="bautagebuch-local-db-v1",listeners={},that={};
-  function read(){
-    try{return JSON.parse(localStorage.getItem(key)||"{}")}catch(e){return{}}
-  }
-  function write(data){localStorage.setItem(key,JSON.stringify(data))}
-  function notify(collection){
-    var data=read()[collection]||{},docs=Object.keys(data).map(function(id){return{id:id,data:function(){return Object.assign({},data[id])}}});
-    (listeners[collection]||[]).forEach(function(cb){cb({docs:docs})});
-  }
-  that.collection=function(collection){
-    return{onSnapshot:function(cb,err){
-      (listeners[collection]||(listeners[collection]=[])).push(cb);
-      notify(collection);
-    }};
-  };
-  that.doc=function(path){
-    var parts=path.split("/"),collection=parts.shift(),id=parts.join("/");
-    return{
-      set:function(data){
-        var all=read(),store=all[collection]||(all[collection]={});
-        store[id]=Object.assign({},data);write(all);notify(collection);return Promise.resolve();
-      },
-      delete:function(){
-        var all=read(),store=all[collection]||{};
-        delete store[id];write(all);notify(collection);return Promise.resolve();
-      }
-    };
-  };
-  window.addEventListener("storage",function(event){if(event.key===key){Object.keys(listeners).forEach(notify)}});
-  return that;
-}
+function blobUrl(id){return String(id).indexOf("data:")===0?id:"/_blob/"+id}
+function photoUrl(p){return p.url||blobUrl(p.id)}
 
 /* ---------- Storage ---------- */
 function ready(){
   var t=setTimeout(function(){if(!db)say("Speicher nicht erreichbar: Einträge gelten nur, solange diese Seite offen ist.")},10000);
-  var storageAvailable=typeof window.claude==="object"&&typeof window.claude.use==="function";
-  var storagePromise=storageAvailable
-    ?Promise.all([window.claude.use("db").catch(function(){return null}),window.claude.use("assets").catch(function(){return null})])
-    :Promise.resolve([createLocalDb(),null]);
-  storagePromise.then(function(r){
+  Promise.all([claude.use("db").catch(function(){return null}),claude.use("assets").catch(function(){return null})]).then(function(r){
     clearTimeout(t);db=r[0];assets=r[1];
     if(!db){dbMissing=true;say("Dauerhaftes Speichern ist hier nicht verfügbar (nicht angemeldet?). Einträge bleiben nur, solange die Seite offen ist.");renderLogin();render();return}
     if(!assets)say("Foto-Upload ist nur für Bearbeiter dieses Artefakts möglich. Du kannst Einträge lesen, aber keine Fotos hinzufügen.");
@@ -645,7 +609,7 @@ function renderLogin(){
   loginMode=key;lg.hidden=false;
   var card=lg.querySelector(".lcard");card.textContent="";
   var logo=h("div",{class:"logo llogo"});
-  if(a.photo)logo.appendChild(h("img",{src:"/_blob/"+a.photo,alt:"Foto des Hauses"}));else logo.innerHTML=LOGO0;
+  if(a.photo)logo.appendChild(h("img",{src:blobUrl(a.photo),alt:"Foto des Hauses"}));else logo.innerHTML=LOGO0;
   card.appendChild(logo);
   card.appendChild(h("div",{style:"text-align:center"},[h("b",{style:"font-size:1.3rem",text:"Bautagebuch"}),h("div",{class:"sub",text:a.street||""})]));
   var msg=h("div",{class:"msg",style:"text-align:center;min-height:1.2em"});
@@ -942,7 +906,7 @@ function openGame(){
     var cv=h("canvas",{width:String(CW*dpr),height:String(CH*dpr),"aria-label":"Spielfeld",style:"width:100%;max-width:480px;height:auto;aspect-ratio:480/200;border-radius:10px;border:1px solid var(--line);touch-action:none;display:block;margin:0 auto;-webkit-user-select:none;user-select:none"});
     var ctx=cv.getContext("2d");
     var img=null,imgOk=false;
-    if(p.photo){img=new Image();img.onload=function(){imgOk=true};img.src="/_blob/"+p.photo}
+    if(p.photo){img=new Image();img.onload=function(){imgOk=true};img.src=blobUrl(p.photo)}
     var EQ=["🔨","🪜","🧱","🪚","🔧","🪛","📏","⛑️"];
     var hs=bestOf(pid);
     var st;
@@ -1366,13 +1330,14 @@ function renderAll(){renderAnn();if($("lb").classList.contains("on"))updLbLike()
 var LOGO0=$("logo").innerHTML;
 function renderAddr(){
   var a=settings.get("house")||{};
-  var lg=$("logo"),cur=lg.querySelector("img"),want=a.photo?"/_blob/"+a.photo:"";
+  var lg=$("logo"),cur=lg.querySelector("img"),want=a.photo?blobUrl(a.photo):"";
   if(want){if(!cur||cur.getAttribute("src")!==want){lg.textContent="";lg.appendChild(h("img",{src:want,alt:"Foto des Hauses"}))}}
   else if(cur){lg.innerHTML=LOGO0}
   var txt=[a.street,[a.zip,a.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   $("addr").textContent=txt||"Adresse über ⚙ hinzufügen";
 }
 var VIEWER="(function(){\nvar D=JSON.parse(document.getElementById(\"bt-data\").textContent);\nvar B=D.blobs||{},root=document.getElementById(\"app\");\nfunction el(t,a,k){var e=document.createElement(t);Object.keys(a||{}).forEach(function(x){if(x===\"text\")e.textContent=a[x];else e.setAttribute(x,a[x])});(k||[]).forEach(function(c){if(c)e.appendChild(c)});return e}\nvar HEX=/^[0-9a-f]{32}$/;\nfunction nm(c,id){var d=(D.data[c]||{})[id];return d?(d.name||d.title||d.username||id):id}\nfunction val(v){\n  if(Array.isArray(v))return v.map(val).join(\", \");\n  if(v&&typeof v===\"object\")return Object.keys(v).map(function(k){return k+\": \"+val(v[k])}).join(\"; \");\n  return String(v);\n}\nfunction rec(c,id,d){\n  var box=el(\"div\",{class:\"r\"});\n  var imgs=[];\n  Object.keys(d).sort().forEach(function(k){\n    var v=d[k];if(v===\"\"||v==null||/^(pwHash|pwSalt|hash|salt)$/.test(k))return;\n    if(k===\"photos\"&&Array.isArray(v)){v.forEach(function(p){if(p&&B[p.id])imgs.push([B[p.id],p.caption||\"\"])});return}\n    if(typeof v===\"string\"&&HEX.test(v)){if(B[v])imgs.push([B[v],k]);return}\n    var t=val(v);\n    if(k===\"people\"||k===\"tradeIds\"||k===\"tasks\")t=(Array.isArray(v)?v:[v]).map(function(x){return nm(k===\"people\"?\"people\":k===\"tradeIds\"?\"trades\":\"todos\",x)}).join(\", \");\n    box.appendChild(el(\"div\",{},[el(\"b\",{text:k+\": \"}),el(\"span\",{text:t})]));\n  });\n  if(imgs.length){var g=el(\"div\",{class:\"g\"});imgs.forEach(function(x){g.appendChild(el(\"img\",{src:x[0],alt:x[1],title:x[1]}))});box.appendChild(g)}\n  return box;\n}\nvar NAMES={entries:\"Tagebuch\",todos:\"Aufgaben\",trades:\"Gewerke\",people:\"Personen\",companies:\"Firmen\",suppliers:\"L\u00e4den & Lieferanten\",expenses:\"Ausgaben\",shopping:\"Einkaufsliste\",announcements:\"Ank\u00fcndigungen\",comments:\"Kommentare\",likes:\"Likes\",settings:\"Einstellungen\"};\nObject.keys(NAMES).forEach(function(c){\n  var m=D.data[c]||{},ids=Object.keys(m);if(!ids.length)return;\n  if(c===\"entries\")ids.sort().reverse();\n  var d=el(\"details\",c===\"entries\"?{open:\"open\"}:{});\n  d.appendChild(el(\"summary\",{text:NAMES[c]+\" (\"+ids.length+\")\"}));\n  ids.forEach(function(id){var r=rec(c,id,m[id]);if(c===\"entries\")r.insertBefore(el(\"h3\",{text:id}),r.firstChild);d.appendChild(r)});\n  root.appendChild(d);\n});\n})();";
+var lastBackupImgs="";
 function buildBackup(setMsg){
   var cols={entries:entries,people:people,todos:todos,trades:trades,settings:settings,companies:companies,expenses:expenses,suppliers:suppliers,shopping:shopping,likes:likes,comments:comments,announcements:announcements};
   var data={},ids={},HEXR=/^[0-9a-f]{32}$/;
@@ -1387,7 +1352,7 @@ function buildBackup(setMsg){
   });
   var list=Object.keys(ids),blobs={},done=0;
   function one(id){
-    return fetch("/_blob/"+id).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(bl){
+    return fetch(blobUrl(id)).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(bl){
       if(!/^image\//.test(bl.type))return;
       return new Promise(function(res){var fr=new FileReader();fr.onload=function(){blobs[id]=fr.result;res()};fr.onerror=function(){res()};fr.readAsDataURL(bl)});
     }).catch(function(){}).then(function(){done++;setMsg("Lade Bilder … "+done+"/"+list.length)});
@@ -1396,6 +1361,7 @@ function buildBackup(setMsg){
   function worker(){var id=q.shift();if(!id)return Promise.resolve();return one(id).then(worker)}
   for(var i=0;i<4;i++)workers.push(worker());
   return Promise.all(workers).then(function(){
+    lastBackupImgs=Object.keys(blobs).length+" von "+list.length+" Bildern";
     var payload=JSON.stringify({created:new Date().toISOString(),data:data,blobs:blobs}).replace(/</g,"\\u003c");
     var html='<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bautagebuch Sicherung</title><style>body{font:16px/1.45 system-ui,sans-serif;max-width:900px;margin:0 auto;padding:16px;color:#1c2430}details{border:1px solid #d5dbe3;border-radius:10px;margin:12px 0;padding:8px 12px}summary{cursor:pointer;font-weight:700}.r{border-top:1px solid #e5e9ef;padding:10px 0;overflow-wrap:anywhere}.r h3{margin:0 0 4px}.g{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.g img{width:120px;height:90px;object-fit:cover;border-radius:6px}</style></head><body><h1>Bautagebuch – Sicherung</h1><p>Erstellt am '+new Date().toLocaleString("de-DE")+'. Diese Datei enthält alle Daten, Fotos, Zugänge und Rechte sowie die verschlüsselten Passwörter (Hashes). Bitte vertraulich aufbewahren.</p><div id="app"></div><script type="application/json" id="bt-data">'+payload+'<\/script><script>'+VIEWER+'<\/script></body></html>';
     return new Blob([html],{type:"text/html"});
@@ -1407,7 +1373,7 @@ function importBackup(file,setMsg){
     if(!m)throw new Error("Keine gültige Sicherungsdatei.");
     var B=JSON.parse(m[1]);
     if(!B||!B.data)throw new Error("Keine gültige Sicherungsdatei.");
-    var blobs=B.blobs||{},map={},ids=Object.keys(blobs),n=0,failed=0;
+    var blobs=B.blobs||{},map={},ids=Object.keys(blobs),n=0,failed=0,upl=0,had=0;
     function exists(id){return fetch("/_blob/"+id).then(function(r){return r.ok}).catch(function(){return false})}
     function fix(v){
       if(typeof v==="string")return map[v]||v;
@@ -1416,13 +1382,15 @@ function importBackup(file,setMsg){
       return v;
     }
     function oneBlob(id){
+      if(!db){map[id]=blobs[id];upl++;n++;return Promise.resolve()}
       return exists(id).then(function(ok){
-        if(ok||!assets)return;
+        if(ok){had++;return}
+        if(!assets){failed++;return}
         return Promise.resolve().then(function(){
           var du=String(blobs[id]),c=du.indexOf(","),ty=(du.slice(5,c).split(";")[0])||"image/jpeg",bin=atob(du.slice(c+1)),arr=new Uint8Array(bin.length);
           for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
           return assets.upload(new Blob([arr],{type:ty}));
-        }).then(function(r){if(r&&r.id)map[id]=r.id;else failed++});
+        }).then(function(r){if(r&&r.id){map[id]=r.id;upl++}else failed++});
       }).catch(function(){failed++}).then(function(){n++;setMsg("Bilder … "+n+"/"+ids.length)});
     }
     var q=ids.slice();
@@ -1440,7 +1408,7 @@ function importBackup(file,setMsg){
       });
       var done=0,total=jobs.length;
       function next(){var j=jobs.shift();if(!j)return Promise.resolve();return put(j[0],j[1],j[2],true).then(function(){done++;if(done%10===0)setMsg("Daten … "+done+"/"+total)}).then(next)}
-      return Promise.all([next(),next(),next(),next()]).then(function(){return total+(failed?" (davon "+failed+" Bilder nicht übertragbar)":"")});
+      return Promise.all([next(),next(),next(),next()]).then(function(){return total+" Datensätze. Bilder: "+ids.length+" in der Datei, "+had+" schon vorhanden, "+upl+" neu hochgeladen"+(failed?", "+failed+" fehlgeschlagen":"")});
     });
   });
 }
@@ -1451,7 +1419,7 @@ function drawSettings(){
   var zip=h("input",{type:"text",inputmode:"numeric",value:a.zip||"",placeholder:"PLZ"});
   var city=h("input",{type:"text",value:a.city||"",placeholder:"Ort"});
   var prev=h("div",{class:"logo",style:"width:84px;height:84px;border-radius:14px;flex:none"});
-  function showPrev(id){prev.textContent="";if(id)prev.appendChild(h("img",{src:"/_blob/"+id,alt:"Foto des Hauses"}));else prev.innerHTML=LOGO0}
+  function showPrev(id){prev.textContent="";if(id)prev.appendChild(h("img",{src:blobUrl(id),alt:"Foto des Hauses"}));else prev.innerHTML=LOGO0}
   showPrev(a.photo);
   var pmsg=h("span",{class:"msg"});
   var pbtns=h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"});
@@ -1493,7 +1461,7 @@ function drawSettings(){
       bb.disabled=true;bm.textContent="Bereite vor …";
       buildBackup(function(t){bm.textContent=t}).then(function(bl){
         var d=new Date(),fn="Bautagebuch-Sicherung-"+d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")+".html";
-        return dlCap.save({filename:fn,data:bl}).then(function(){bm.textContent="Sicherung gespeichert."});
+        return dlCap.save({filename:fn,data:bl}).then(function(){bm.textContent="Sicherung gespeichert ("+lastBackupImgs+" enthalten)."});
       }).catch(function(e){bm.textContent=(e&&e.code==="declined")?"":"Sicherung nicht möglich ("+((e&&e.message)||"Fehler")+")."}).then(function(){bb.disabled=false});
     });
     var im=h("span",{class:"msg"}),ifile=h("input",{type:"file",accept:".html,text/html",style:"display:none"});
@@ -1507,7 +1475,7 @@ function drawSettings(){
     go.addEventListener("click",function(){
       if(!pend)return;var f=pend;pend=null;go.style.display="none";
       ib.disabled=true;im.textContent="Lese Datei …";
-      importBackup(f,function(t){im.textContent=t}).then(function(n){im.textContent="Fertig: "+n+(/^\d+$/.test(String(n))?" Datensätze":"")+" eingespielt."}).catch(function(e){im.textContent="Import nicht möglich ("+((e&&e.message)||"Fehler")+")."}).then(function(){ib.disabled=false});
+      importBackup(f,function(t){im.textContent=t}).then(function(n){im.textContent="Fertig: "+n+"."}).catch(function(e){im.textContent="Import nicht möglich ("+((e&&e.message)||"Fehler")+")."}).then(function(){ib.disabled=false});
     });
     host.appendChild(h("section",{class:"editor",style:"margin-top:12px"},[h("h2",{text:"Datensicherung"}),h("div",{class:"sub",text:"Speichert alle Daten und Fotos in einer einzelnen HTML-Datei, die du offline öffnen kannst. Zugänge, Rechte und verschlüsselte Passwörter sind enthalten, bewahre die Datei daher vertraulich auf. Mit dem Import spielst du sie wieder ein."}),h("div",{class:"actions"},[bb,ib,ifile,h("span",{class:"sp"}),bm]),h("div",{class:"actions"},[go,im])]));
   }
@@ -1633,7 +1601,7 @@ function initials(n){
 }
 function avatar(p){
   var d=h("div",{class:"av"});
-  if(p.photo)d.appendChild(h("img",{src:"/_blob/"+p.photo,alt:"Profilbild "+(p.name||"")}));
+  if(p.photo)d.appendChild(h("img",{src:blobUrl(p.photo),alt:"Profilbild "+(p.name||"")}));
   else d.textContent=initials(p.name);
   return d;
 }
@@ -1671,7 +1639,7 @@ function drawPersonForm(){
   var tel=h("input",{type:"tel",value:b.phone||"",placeholder:"Telefon"});
   var curPhoto=b.photo||"";
   var prev=h("div",{class:"av",style:"width:72px;height:72px;font-size:1.3rem"});
-  function showPrev(){prev.textContent="";if(curPhoto)prev.appendChild(h("img",{src:"/_blob/"+curPhoto,alt:"Profilbild"}));else prev.textContent=initials(name.value)}
+  function showPrev(){prev.textContent="";if(curPhoto)prev.appendChild(h("img",{src:blobUrl(curPhoto),alt:"Profilbild"}));else prev.textContent=initials(name.value)}
   showPrev();
   name.addEventListener("input",function(){if(!curPhoto)showPrev()});
   var pmsg=h("span",{class:"msg"});
@@ -2402,7 +2370,7 @@ function openReceipt(id,name){
   var o=$("rcpt"),body=$("rcBody"),msg=$("rcMsg");
   body.textContent="";msg.textContent="Lade Beleg …";o.classList.add("on");
   $("rcName").textContent=name||"Beleg";
-  fetch("/_blob/"+id).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.blob()}).then(function(bl){
+  fetch(blobUrl(id)).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.blob()}).then(function(bl){
     if(rcUrl)URL.revokeObjectURL(rcUrl);
     rcUrl=URL.createObjectURL(bl);msg.textContent="";
     var ty=bl.type||"";
